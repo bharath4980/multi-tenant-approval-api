@@ -1,0 +1,76 @@
+# Local stack: PostgreSQL + the API + Prometheus + Grafana.
+#   docker compose up --build
+# API:        http://localhost:8080
+# Prometheus: http://localhost:9090
+# Grafana:    http://localhost:3000  (opens read-only without login; admin / admin to edit)
+# Passwords here are for local development only.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: approvals
+      POSTGRES_USER: approvals_owner
+      POSTGRES_PASSWORD: approvals_owner
+      APP_DB_USER: approvals_app
+      APP_DB_PASSWORD: approvals_app
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U approvals_owner -d approvals"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/approvals
+      DB_APP_USER: approvals_app
+      DB_APP_PASSWORD: approvals_app
+      DB_OWNER_USER: approvals_owner
+      DB_OWNER_PASSWORD: approvals_owner
+      JWT_SECRET: local-compose-secret-change-me-0123456789abcdef
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/8080 && printf \"GET /actuator/health/readiness HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q UP <&3'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    depends_on:
+      - api
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      # Read-only dashboards without logging in (local only).
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/approval-api.json
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
