@@ -17,6 +17,7 @@ PostgreSQL 16 · Flyway · Micrometer + Prometheus + Grafana · JUnit 5 · Testc
 - [What it does](#what-it-does)
 - [Architecture](#architecture)
 - [Run it locally](#run-it-locally)
+- [Deploy (Render + Neon)](#deploy-render--neon)
 - [API](#api)
 - [Design decisions](#design-decisions)
 - [Testing](#testing)
@@ -97,6 +98,8 @@ second tenant gets 404:
 ./scripts/demo.sh
 ```
 
+Interactive API docs (Swagger UI): http://localhost:8080 redirects to `/swagger-ui.html`.
+
 Run the test suite (needs Docker for Testcontainers):
 
 ```bash
@@ -108,6 +111,31 @@ Stop everything (`-v` also deletes the database volume):
 ```bash
 docker compose down -v
 ```
+
+## Deploy (Render + Neon)
+
+The app runs on Render's free plan from the [Dockerfile](Dockerfile), with PostgreSQL on Neon's free plan.
+
+1. **Neon:** create a project (region *AWS US West 2 / Oregon*, next to Render's Oregon region) and copy the
+   **direct** connection string with *Connection pooling turned off*. It looks like
+   `postgresql://neondb_owner:...@ep-xxxx.us-west-2.aws.neon.tech/neondb?sslmode=require`.
+2. **Render:** open [Deploy to Render](https://render.com/deploy?repo=https://github.com/bharath4980/multi-tenant-approval-api),
+   paste the string into `DATABASE_URL`, and apply. [render.yaml](render.yaml) generates `JWT_SECRET` and
+   `DB_APP_PASSWORD`.
+
+On first start, Flyway connects as the Neon owner and its
+[beforeMigrate](src/main/resources/db/callback/beforeMigrate.sql) script creates the `approvals_app` login role
+(no superuser, no `BYPASSRLS`). The app then connects as that role, exactly as it does locally, so row-level
+security applies in the deployment too.
+
+**Why not the pooled connection?** The tenant id is stored as a session setting on each borrowed connection. A
+transaction-mode pooler like PgBouncer can run the next transaction on a different server session, where the
+setting could be missing or belong to another client. The app refuses `-pooler` hosts at startup
+([DatabaseUrlEnvironmentPostProcessor](src/main/java/io/github/bharath4980/approvals/config/DatabaseUrlEnvironmentPostProcessor.java))
+rather than risk mixing tenants.
+
+Free-plan behaviour: the service sleeps after about 15 minutes without traffic, so the first request afterwards
+takes up to a minute while it starts. Visiting the root URL opens the interactive Swagger UI.
 
 ## API
 
@@ -136,6 +164,7 @@ Errors use RFC 9457 `application/problem+json` with a stable `code` field, for e
 | POST | `/api/requests/{id}/cancel` | requester | body `{version, comment?}` |
 | GET | `/api/requests/{id}/audit` | same as GET request | |
 | GET | `/actuator/health`, `/actuator/prometheus` | public | |
+| GET | `/swagger-ui.html`, `/v3/api-docs` | public | Interactive docs; `/` redirects here |
 
 ## Design decisions
 
@@ -257,11 +286,11 @@ exceptions return a generic 500 without internals.
 
 | | Count |
 |---|---|
-| Test cases executed by `mvn verify` | **175** (163 test methods; 2 are parameterized) |
-| Integration tests (Spring Boot + PostgreSQL in Testcontainers) | 114 |
-| Unit tests (no Spring, no database) | 61 |
-| Line coverage (JaCoCo) | 97.9% (the build fails below 80%) |
-| Branch coverage | 87.3% |
+| Test cases executed by `mvn verify` | **187** (175 test methods; 2 are parameterized) |
+| Integration tests (Spring Boot + PostgreSQL in Testcontainers) | 118 |
+| Unit tests (no Spring, no database) | 69 |
+| Line coverage (JaCoCo) | 98.1% (the build fails below 80%) |
+| Branch coverage | 86.7% |
 
 - One PostgreSQL 16 container and one Spring context are shared by all integration tests. Each test creates its
   own tenant with a random slug, so tests are independent without cleanup.
@@ -292,12 +321,14 @@ pool and heap.
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `DATABASE_URL` | unset | Optional. A `postgresql://owner:password@host/db` connection string (Neon/Render style). When set, it supplies `DB_URL` and the owner credentials. |
 | `DB_URL` | `jdbc:postgresql://localhost:5432/approvals` | |
 | `DB_APP_USER` / `DB_APP_PASSWORD` | `approvals_app` | Runtime role (RLS applies) |
 | `DB_OWNER_USER` / `DB_OWNER_PASSWORD` | `approvals_owner` | Flyway migrations |
 | `JWT_SECRET` | dev value | HS256 key, at least 32 characters. Set a real secret outside local dev. |
 | `JWT_TTL` | `PT1H` | Token lifetime |
 | `DB_POOL_SIZE` | `10` | Hikari max pool size |
+| `PORT` | `8080` | HTTP port (Render sets this) |
 
 To run the app from an IDE against the compose database: `docker compose up -d postgres`, then start
 `ApprovalsApplication` (the defaults match the compose file).
@@ -314,8 +345,11 @@ src/main/java/io/github/bharath4980/approvals
 ├── idempotency/   key store (INSERT ... ON CONFLICT) and request fingerprint
 ├── audit/         append-only audit events
 ├── metrics/       business counters
+├── config/        DATABASE_URL parsing, OpenAPI/Swagger, "/" redirect
 └── common/        error model, paging
 src/main/resources/db/migration   V1 schema, V2 RLS + audit trigger, V3 grants
+src/main/resources/db/callback    beforeMigrate: creates the app role on a fresh database
+render.yaml                       Render Blueprint (free web service)
 docker/                           Postgres init (app role), Prometheus, Grafana
 scripts/demo.sh                   end-to-end walkthrough with curl
 ```
@@ -326,5 +360,6 @@ scripts/demo.sh                   end-to-end walkthrough with curl
 - No refresh tokens or token revocation; role changes apply at token expiry.
 - No rate limiting on sign-up and login.
 - Workflows can't be edited, only created and deactivated (in-flight requests keep their snapshot either way).
-- `/actuator/prometheus` is public for the local setup; in production it would sit on a separate management port.
+- `/actuator/prometheus` is public; in production it would sit on a separate management port.
+- Sign-up is open on the demo deployment, so anyone can create a tenant.
 - Amounts are compared without currency conversion; a workflow assumes one currency.

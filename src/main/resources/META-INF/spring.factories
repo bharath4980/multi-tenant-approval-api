@@ -1,0 +1,2 @@
+org.springframework.boot.env.EnvironmentPostProcessor=\
+io.github.bharath4980.approvals.config.DatabaseUrlEnvironmentPostProcessor

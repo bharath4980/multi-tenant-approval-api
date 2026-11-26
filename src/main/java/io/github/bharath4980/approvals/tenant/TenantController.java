@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -25,6 +26,7 @@ public class TenantController {
         this.tenantService = tenantService;
     }
 
+    @SecurityRequirements // public: no token needed
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public RegisterTenantResponse register(@Valid @RequestBody RegisterTenantRequest body) {

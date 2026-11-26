@@ -8,6 +8,8 @@ spring:
     password: ${DB_APP_PASSWORD:approvals_app}
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:10}
+      # Neon free tier suspends idle databases; fail slowly enough to let it wake up.
+      connection-timeout: 30000
   flyway:
     # Migrations run as the schema owner, which is a different account. The URL is set
     # explicitly so Flyway opens its own connection instead of reusing the RLS-scoped pool.
@@ -16,6 +18,9 @@ spring:
     password: ${DB_OWNER_PASSWORD:approvals_owner}
     placeholders:
       app_role: ${DB_APP_USER:approvals_app}
+      # Only used if the app role does not exist yet (see db/callback/beforeMigrate.sql).
+      app_password: ${DB_APP_PASSWORD:approvals_app}
+    locations: classpath:db/migration,classpath:db/callback
   jpa:
     open-in-view: false
     hibernate:
@@ -28,6 +33,9 @@ spring:
         default_batch_fetch_size: 50
 
 server:
+  port: ${PORT:8080}
+  # Behind Render's proxy: trust X-Forwarded-* so generated links (Swagger) use https.
+  forward-headers-strategy: framework
   error:
     include-message: never
 
@@ -61,3 +69,10 @@ management:
 logging:
   level:
     org.hibernate.orm.deprecation: error
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+    persist-authorization: true
